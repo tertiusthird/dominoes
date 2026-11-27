@@ -1,8 +1,17 @@
-"""Entrypoint para Hugging Face Spaces (SDK Gradio gratuito) e execução local."""
+"""Entrypoint para Hugging Face Spaces (CPU Basic ou ZeroGPU) e execução local."""
 from __future__ import annotations
 
 import os
 import uvicorn
+
+try:
+    import spaces  # type: ignore
+
+    @spaces.GPU
+    def _zerogpu_ready() -> bool:
+        return True
+except ImportError:
+    pass
 
 from web.server import app
 
