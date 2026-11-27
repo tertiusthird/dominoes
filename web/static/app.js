@@ -194,11 +194,12 @@ function sendWS(payload) {
   }
 }
 
-function playAction(actionId, turn = null) {
+function playAction(actionId, turn = null, visualSide = null) {
   appState.selectedTileId = null;
   cancelDrag();
   const payload = { type: "action", action: actionId };
   if (turn) payload.turn = turn;
+  if (visualSide !== null && visualSide !== undefined) payload.visual_side = visualSide;
   sendWS(payload);
 }
 
@@ -304,10 +305,12 @@ function renderBoard2D() {
     const isH = slot.orient === "H";
     const w = (isH ? 4 : 2) * UNIT;
     const h = (isH ? 2 : 4) * UNIT;
+    const vside = slot.visual_side ?? slot.side;
     const slotEl = document.createElement("div");
-    const isSnapped = snappedSlot && snappedSlot.action === slot.action && snappedSlot.turn === slot.turn;
+    const isSnapped = snappedSlot && snappedSlot.action === slot.action && (snappedSlot.visual_side ?? snappedSlot.side) === vside && snappedSlot.turn === slot.turn;
     slotEl.className = `drop-slot${isSnapped ? " snap-active" : ""}`;
     slotEl.dataset.action = String(slot.action);
+    slotEl.dataset.vside = String(vside);
     slotEl.dataset.turn = slot.turn;
     slotEl.style.width = `${w}px`;
     slotEl.style.height = `${h}px`;
@@ -324,7 +327,7 @@ function renderBoard2D() {
 
     slotEl.onclick = (e) => {
       e.stopPropagation();
-      playAction(slot.action, slot.turn);
+      playAction(slot.action, slot.turn, vside);
     };
     canvas.appendChild(slotEl);
   }
@@ -382,10 +385,12 @@ function cancelDrag() {
 function updateSlotHighlightDOM(snappedSlot) {
   const canvas = $("board-canvas");
   if (!canvas) return;
+  const snapSide = snappedSlot ? String(snappedSlot.visual_side ?? snappedSlot.side) : null;
   for (const el of canvas.querySelectorAll(".drop-slot")) {
     const match = Boolean(
       snappedSlot &&
       Number(el.dataset.action) === snappedSlot.action &&
+      el.dataset.vside === snapSide &&
       el.dataset.turn === snappedSlot.turn
     );
     el.classList.toggle("snap-active", match);
@@ -441,7 +446,7 @@ function handleTilePointerUp(e) {
 
   if (wasActive) {
     if (snapped) {
-      playAction(snapped.action, snapped.turn);
+      playAction(snapped.action, snapped.turn, snapped.visual_side ?? snapped.side);
     } else {
       // Soltou fora de um encaixe: cancela suavemente e redesenha a mesa.
       renderBoard2D();
@@ -451,13 +456,13 @@ function handleTilePointerUp(e) {
 
   // Clique rápido (sem arrastar):
   const slots = slotsForTile(tileId);
-  const uniqueActions = [...new Set(slots.map((s) => s.action))];
-  if (uniqueActions.length === 1) {
+  const uniqueEnds = [...new Set(slots.map((s) => `${s.action}:${s.visual_side ?? s.side}`))];
+  if (uniqueEnds.length === 1) {
     // Só 1 ponta encaixa: clique simples joga instantaneamente (use arrastar para escolher cima/baixo!).
     const def = slots.find((s) => s.default) || slots[0];
-    playAction(def.action, def.turn);
-  } else if (uniqueActions.length > 1) {
-    // Encaixa nas 2 pontas: ilumina todos os encaixes 2D na mesa para clicar ou arrastar!
+    playAction(def.action, def.turn, def.visual_side ?? def.side);
+  } else if (uniqueEnds.length > 1) {
+    // Encaixa nas 2 pontas (inclusive pontas iguais!): ilumina todos os encaixes 2D na mesa!
     appState.selectedTileId = (appState.selectedTileId === tileId) ? null : tileId;
     renderHandAndActions(appState.gameState);
     renderBoard2D();

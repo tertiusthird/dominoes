@@ -227,7 +227,13 @@ async def room_ws(websocket: WebSocket, room_id: str, token: str | None = Query(
                         continue
                     try:
                         turn = msg.get("turn")
-                        room.apply_action(seat, int(msg["action"]), turn=str(turn) if turn else None)
+                        vside = msg.get("visual_side")
+                        room.apply_action(
+                            seat,
+                            int(msg["action"]),
+                            turn=str(turn) if turn else None,
+                            visual_side=int(vside) if vside is not None else None,
+                        )
                     except Exception as exc:
                         await websocket.send_json({"type": "error", "message": str(exc)})
                         continue

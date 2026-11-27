@@ -140,3 +140,46 @@ def test_board2d_turns_zero_overlaps_and_pip_alignment():
                 a, c = placed[i]["bbox"], placed[j]["bbox"]
                 overlap = a[0] < c[2] and a[2] > c[0] and a[1] < c[3] and a[3] > c[1]
                 assert not overlap, f"Sobreposição na seed {seed}: {placed[i]} vs {placed[j]}"
+
+
+def test_equal_heads_allows_both_visual_sides_and_preserves_sync():
+    from domino.game import tile_id
+
+    room = DominoRoom(room_id="EQ1", mode="duo_vs_ai", ai_level="tactical")
+    room.join("A")
+    room.join("B")
+    # Força abertura com carro 6-6 no assento 1 e turno seguinte no assento 2 com 6-3.
+    g = room.game
+    t66 = tile_id(6, 6)
+    t63 = tile_id(6, 3)
+    t31 = tile_id(3, 1)
+    g.hands[1] = {t66, tile_id(0, 0)}
+    g.hands[2] = {t63, tile_id(0, 1)}
+    g.hands[3] = {t31, tile_id(0, 2)}
+    g.hands[0] = {tile_id(6, 2), tile_id(0, 3)}
+    g.phase = "forced"
+    g.forced_tile = t66
+    g.actor = 1
+    g.heads = None
+    room.board2d.reset()
+
+    room.apply_action(1, 2 * t66)
+    assert g.heads == (6, 6) and g.actor == 2
+
+    # Serialização para o jogador 2 deve oferecer encaixe nos DOIS lados (visual_side 0 e 1)!
+    st2 = room.serialize_for(2)
+    vsides = {s["visual_side"] for s in st2["drop_slots"] if s["tile"] == t63}
+    assert vsides == {0, 1}
+
+    # Jogador 2 escolhe fisicamente o lado direito (visual_side=1)!
+    room.apply_action(2, 2 * t63, turn="straight", visual_side=1)
+    assert room.board2d.tiles[-1]["x"] > 0  # colocado na direita!
+    assert room.board2d.ends[0].pip == g.heads[0]
+    assert room.board2d.ends[1].pip == g.heads[1]
+
+    # Próximo jogador joga 3-1 encaixando no 3 (que agora está na direita) — deve continuar na direita!
+    act3 = [a for a in g.legal_actions() if a // 2 == t31][0]
+    room.apply_action(3, act3)
+    assert room.board2d.tiles[-1]["x"] > room.board2d.tiles[-2]["x"]
+    assert room.board2d.ends[0].pip == g.heads[0]
+    assert room.board2d.ends[1].pip == g.heads[1]

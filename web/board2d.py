@@ -163,8 +163,8 @@ class Board2D:
             elif end.hy < -2:
                 preferred = [p for p in (perp1, perp2) if p[1][1] > 0] + [p for p in (perp1, perp2) if p[1][1] < 0]
             else:
-                # Ponta direita (side 1) desce; ponta esquerda (side 0) sobe -> S natural!
-                want_y = 1 if side == 1 else -1
+                # Ponta à direita (hx >= 0) desce; ponta à esquerda (hx < 0) sobe -> S natural!
+                want_y = 1 if end.hx >= 0 else -1
                 preferred = [p for p in (perp1, perp2) if p[1][1] == want_y] + [p for p in (perp1, perp2) if p[1][1] != want_y]
             return [*preferred, straight_pair]
 
@@ -176,9 +176,10 @@ class Board2D:
 
         return [straight_pair, perp1, perp2]
 
-    def candidate_slots_for_action(self, action: int) -> list[dict[str, Any]]:
+    def candidate_slots_for_action(self, action: int, *, visual_side: int | None = None) -> list[dict[str, Any]]:
         """Retorna todos os encaixes 2D válidos (sem colisão) para uma ação legal `0..55`."""
-        tile_id, side = divmod(int(action), 2)
+        tile_id, logical_side = divmod(int(action), 2)
+        side = logical_side if visual_side is None else int(visual_side)
         a, b = TILES[tile_id]
         is_double = a == b
 
@@ -188,7 +189,8 @@ class Board2D:
             return [{
                 "action": int(action),
                 "tile": tile_id,
-                "side": side,
+                "side": logical_side,
+                "visual_side": logical_side,
                 "turn": "straight",
                 "x": 0,
                 "y": 0,
@@ -213,7 +215,8 @@ class Board2D:
                     slots.append({
                         "action": int(action),
                         "tile": tile_id,
-                        "side": side,
+                        "side": logical_side,
+                        "visual_side": side,
                         "turn": turn_name,
                         "x": placed["x"],
                         "y": placed["y"],
@@ -233,7 +236,8 @@ class Board2D:
             slots.append({
                 "action": int(action),
                 "tile": tile_id,
-                "side": side,
+                "side": logical_side,
+                "visual_side": side,
                 "turn": "straight",
                 "x": placed["x"],
                 "y": placed["y"],

@@ -266,7 +266,13 @@ class DominoRoom:
         logits = agent.single_logits(obs, self.ai_states, seat)
         return int(logits.argmax().item())
 
-    def apply_action(self, seat: int, action: int, turn: str | None = None) -> dict[str, Any]:
+    def apply_action(
+        self,
+        seat: int,
+        action: int,
+        turn: str | None = None,
+        visual_side: int | None = None,
+    ) -> dict[str, Any]:
         if not self.started or self.game is None:
             raise ValueError("A partida ainda não começou")
         if self.game.finished:
@@ -306,13 +312,20 @@ class DominoRoom:
         else:
             tile, side = divmod(action, 2)
             played_tile = tile
-            self.board2d.place_tile(tile, side, seat=seat, turn=turn)
+            # Quando as duas pontas têm o mesmo valor (ex.: após carro 6-6 ou duas pontas iguais),
+            # permite ao humano encaixar fisicamente na ponta 1 e permuta as referências em board2d
+            # para manter `board2d.ends[i].pip == g.heads[i]` 100% sincronizado com o motor!
+            equal_heads = old_heads is not None and old_heads[0] == old_heads[1]
+            use_side = int(visual_side) if (equal_heads and visual_side in (0, 1)) else side
+            self.board2d.place_tile(tile, use_side, seat=seat, turn=turn)
+            if equal_heads and use_side != side and self.board2d.ends is not None:
+                self.board2d.ends[0], self.board2d.ends[1] = self.board2d.ends[1], self.board2d.ends[0]
             if old_heads is None:
                 log_text = f"abriu com {_tile_label(tile)}"
-            elif side == 0:
-                log_text = f"jogou {_tile_label(tile)} na ponta A ({old_heads[0]})"
+            elif use_side == 0:
+                log_text = f"jogou {_tile_label(tile)} na ponta ({old_heads[0]})"
             else:
-                log_text = f"jogou {_tile_label(tile)} na ponta B ({old_heads[1]})"
+                log_text = f"jogou {_tile_label(tile)} na ponta ({old_heads[1]})"
 
         self.action_log.append({"seat": seat, "player": who, "text": log_text, "kind": log_kind})
         if len(self.action_log) > 30:
@@ -414,9 +427,13 @@ class DominoRoom:
             ]
             if not g.finished and g.actor == viewer_seat:
                 legal_actions = [int(a) for a in g.legal_actions()]
+                equal_heads = g.heads is not None and g.heads[0] == g.heads[1]
                 for a in legal_actions:
                     if a < 56:
                         drop_slots.extend(self.board2d.candidate_slots_for_action(a))
+                        # Quando as duas pontas têm o mesmo valor, libera encaixe visual nos dois lados!
+                        if equal_heads and (a % 2 == 0):
+                            drop_slots.extend(self.board2d.candidate_slots_for_action(a, visual_side=1))
 
         return {
             "room_id": self.room_id,
