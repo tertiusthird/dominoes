@@ -70,8 +70,7 @@ jobs:
           shutil.copy2("models/ppo_256_champion.json", stage / "models/ppo_256_champion.json")
 
           (stage / "requirements.txt").write_text(
-              "--extra-index-url https://download.pytorch.org/whl/cpu\n"
-              "torch==2.9.1+cpu\n"
+              "torch==2.9.1\n"
               "numpy>=1.26,<3\n"
               "fastapi>=0.115,<1\n"
               "uvicorn[standard]>=0.32,<1\n"
@@ -85,7 +84,7 @@ jobs:
               "colorFrom: green\n"
               "colorTo: yellow\n"
               "sdk: gradio\n"
-              "sdk_version: 5.23.0\n"
+              "sdk_version: \"5.23.0\"\n"
               "python_version: \"3.11\"\n"
               "app_file: app.py\n"
               "pinned: false\n"
