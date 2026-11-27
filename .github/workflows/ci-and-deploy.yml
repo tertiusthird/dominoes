@@ -81,7 +81,7 @@ jobs:
           (stage / "README.md").write_text(
               "---\n"
               "title: Dominó Pernambucano 2v2 — IA PPO-256\n"
-              "emoji: 🁣\n"
+              "emoji: 🎲\n"
               "colorFrom: green\n"
               "colorTo: yellow\n"
               "sdk: gradio\n"
