@@ -16,12 +16,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
 
       - name: Install CPU dependencies & pytest
         run: |
-          pip install --index-url https://download.pytorch.org/whl/cpu torch
-          pip install -r requirements-web.txt pytest httpx
+          pip install --index-url https://download.pytorch.org/whl/cpu torch==2.9.1+cpu
+          pip install -r requirements-web.txt pytest httpx gymnasium
 
       - name: Run unit & web tests
         run: |
@@ -29,48 +28,78 @@ jobs:
 
   deploy-hf-space:
     needs: test
+    environment: dominoes
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
 
-      - name: Push to Hugging Face Space (Gradio SDK Free)
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Upload to Hugging Face Space (Gradio SDK Free)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SPACE: ${{ vars.HF_SPACE }}
         run: |
           if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
-            echo "HF_TOKEN ou HF_SPACE não configurado — pulando deploy automático."
+            echo "HF_TOKEN ou HF_SPACE não configurado no ambiente 'dominoes' — pulando deploy."
             exit 0
           fi
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          cat <<'EOF' > requirements.txt
-          --extra-index-url https://download.pytorch.org/whl/cpu
-          torch==2.6.0+cpu
-          numpy>=1.26,<3
-          fastapi>=0.115,<1
-          uvicorn[standard]>=0.32,<1
-          websockets>=13,<16
-          EOF
-          cat <<'EOF' > README.md
-          ---
-          title: Dominó Pernambucano 2v2 — IA PPO-256
-          emoji: 🁣
-          colorFrom: green
-          colorTo: yellow
-          sdk: gradio
-          sdk_version: 5.23.0
-          python_version: "3.11"
-          app_file: app.py
-          pinned: false
-          ---
+          pip install -q huggingface_hub
+          python - <<'PY'
+          import os, shutil
+          from pathlib import Path
+          from huggingface_hub import HfApi
 
-          # Dominó Pernambucano 2v2 vs IA (PPO-256)
-          Jogue em dupla online contra a IA treinada com PPO + Destilação NeuralPIMC.
-          EOF
-          git add README.md requirements.txt
-          git commit -m "chore: configure Hugging Face Space (Gradio SDK Free)" || true
-          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main
+          token = os.environ["HF_TOKEN"].strip()
+          space_id = os.environ["HF_SPACE"].strip()
+          space_id = space_id.replace("https://huggingface.co/spaces/", "").strip("/")
+
+          stage = Path("/tmp/hf_space")
+          if stage.exists():
+              shutil.rmtree(stage)
+          stage.mkdir(parents=True)
+
+          shutil.copy2("app.py", stage / "app.py")
+          shutil.copytree("domino", stage / "domino", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+          shutil.copytree("web", stage / "web", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+          (stage / "models").mkdir()
+          shutil.copy2("models/ppo_256_champion.pt", stage / "models/ppo_256_champion.pt")
+          shutil.copy2("models/ppo_256_champion.json", stage / "models/ppo_256_champion.json")
+
+          (stage / "requirements.txt").write_text(
+              "--extra-index-url https://download.pytorch.org/whl/cpu\n"
+              "torch==2.9.1+cpu\n"
+              "numpy>=1.26,<3\n"
+              "fastapi>=0.115,<1\n"
+              "uvicorn[standard]>=0.32,<1\n"
+              "websockets>=13,<16\n"
+          )
+
+          (stage / "README.md").write_text(
+              "---\n"
+              "title: Dominó Pernambucano 2v2 — IA PPO-256\n"
+              "emoji: 🁣\n"
+              "colorFrom: green\n"
+              "colorTo: yellow\n"
+              "sdk: gradio\n"
+              "sdk_version: 5.23.0\n"
+              "python_version: \"3.11\"\n"
+              "app_file: app.py\n"
+              "pinned: false\n"
+              "---\n\n"
+              "# Dominó Pernambucano 2v2 vs IA (PPO-256)\n"
+              "Jogue em dupla online contra a IA treinada com PPO + Destilação NeuralPIMC.\n"
+          )
+
+          api = HfApi(token=token)
+          api.upload_folder(
+              folder_path=str(stage),
+              repo_id=space_id,
+              repo_type="space",
+              commit_message="Deploy Dominó Pernambucano 2v2 (PPO-256)",
+          )
+          print(f"Deploy enviado com sucesso para https://huggingface.co/spaces/{space_id}")
+          PY
