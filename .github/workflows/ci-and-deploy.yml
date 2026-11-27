@@ -36,7 +36,7 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Push to Hugging Face Space (Docker)
+      - name: Push to Hugging Face Space (Gradio SDK Free)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_SPACE: ${{ vars.HF_SPACE }}
@@ -47,20 +47,30 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
+          cat <<'EOF' > requirements.txt
+          --extra-index-url https://download.pytorch.org/whl/cpu
+          torch==2.6.0+cpu
+          numpy>=1.26,<3
+          fastapi>=0.115,<1
+          uvicorn[standard]>=0.32,<1
+          websockets>=13,<16
+          EOF
           cat <<'EOF' > README.md
           ---
           title: Dominó Pernambucano 2v2 — IA PPO-256
           emoji: 🁣
           colorFrom: green
           colorTo: yellow
-          sdk: docker
-          app_port: 7860
+          sdk: gradio
+          sdk_version: 5.23.0
+          python_version: "3.11"
+          app_file: app.py
           pinned: false
           ---
 
           # Dominó Pernambucano 2v2 vs IA (PPO-256)
           Jogue em dupla online contra a IA treinada com PPO + Destilação NeuralPIMC.
           EOF
-          git add README.md
-          git commit -m "chore: configure Hugging Face Space metadata" || true
+          git add README.md requirements.txt
+          git commit -m "chore: configure Hugging Face Space (Gradio SDK Free)" || true
           git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main
