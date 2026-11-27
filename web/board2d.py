@@ -139,6 +139,9 @@ class Board2D:
     def _candidate_dirs(self, end: OpenEnd) -> list[tuple[str, tuple[int, int]]]:
         """Retorna direção reta + duas curvas de 90° possíveis."""
         straight = (end.dx, end.dy)
+        if end.from_double:
+            # Em um carro perpendicular, continua reto saindo pelo meio do carro.
+            return [("straight", straight)]
         if end.dy == 0:
             perps = [("up", (0, -1)), ("down", (0, 1))]
         else:
@@ -148,6 +151,8 @@ class Board2D:
     def _auto_turn_order(self, end: OpenEnd, side: int) -> list[tuple[str, tuple[int, int]]]:
         """Ordena direções para auto-curva suave (IA e clique rápido)."""
         cands = self._candidate_dirs(end)
+        if len(cands) == 1:
+            return cands
         straight_pair = cands[0]
         perp1, perp2 = cands[1], cands[2]
 
