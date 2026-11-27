@@ -325,42 +325,122 @@ input:focus, select:focus { border-color: var(--gold); }
 
 .board-wrap {
   flex: 1;
+  position: relative;
+  overflow: hidden;
+  min-height: 290px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0.7rem;
-  padding: 0.9rem 0.3rem;
-  overflow-x: auto;
+  touch-action: none;
 }
-.board-chain {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  max-width: 100%;
+.board-canvas {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  transition: transform 0.22s ease-out;
+}
+.board-canvas.dragging {
+  transition: none;
 }
 .empty-board-hint {
-  color: rgba(255, 255, 255, 0.42);
+  color: rgba(255, 255, 255, 0.48);
   font-size: 0.92rem;
   font-style: italic;
+  pointer-events: none;
+  z-index: 1;
 }
 
-.drop-btn {
-  background: rgba(240, 193, 75, 0.22);
-  border: 2px solid var(--gold);
-  color: #fef08a;
-  font-weight: 700;
-  font-size: 0.86rem;
-  padding: 0.55rem 0.8rem;
-  border-radius: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-  animation: pulseGold 1.3s infinite;
+/* 2D PLACED TILES & MAGNETIC DROP SLOTS */
+.board-tile {
+  position: absolute;
+  transition: box-shadow 0.2s;
 }
-@keyframes pulseGold {
-  0%, 100% { box-shadow: 0 0 6px var(--gold-glow); }
-  50% { box-shadow: 0 0 18px var(--gold-glow); }
+.board-tile.last-played {
+  border-color: var(--gold);
+  box-shadow: 0 0 14px var(--gold-glow), 0 4px 8px rgba(0, 0, 0, 0.45);
+}
+
+.drop-slot {
+  position: absolute;
+  border: 2px dashed rgba(240, 193, 75, 0.72);
+  background: rgba(240, 193, 75, 0.14);
+  border-radius: 8px;
+  cursor: pointer;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.12s, border-color 0.12s, box-shadow 0.12s, transform 0.12s;
+  animation: pulseSlot 1.4s infinite;
+}
+.drop-slot:hover,
+.drop-slot.snap-active {
+  border-style: solid;
+  border-color: #4ade80;
+  background: rgba(74, 222, 128, 0.24);
+  box-shadow: 0 0 22px rgba(74, 222, 128, 0.72);
+  z-index: 14;
+  animation: none;
+}
+.drop-slot .slot-preview {
+  opacity: 0.35;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+  border-width: 1.5px;
+  box-shadow: none;
+}
+.drop-slot:hover .slot-preview,
+.drop-slot.snap-active .slot-preview {
+  opacity: 0.94;
+}
+.slot-badge {
+  position: absolute;
+  bottom: -22px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: rgba(7, 22, 16, 0.92);
+  border: 1px solid rgba(74, 222, 128, 0.65);
+  color: #bbf7d0;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 99px;
+  white-space: nowrap;
+  pointer-events: none;
+  display: none;
+}
+.drop-slot:hover .slot-badge,
+.drop-slot.snap-active .slot-badge {
+  display: block;
+}
+@keyframes pulseSlot {
+  0%, 100% { box-shadow: 0 0 6px rgba(240, 193, 75, 0.25); }
+  50% { box-shadow: 0 0 16px rgba(240, 193, 75, 0.6); }
+}
+
+/* FLOATING DRAG TILE */
+.domino-tile.hand-tile {
+  touch-action: none;
+}
+.domino-tile.hand-tile.dragging-source {
+  opacity: 0.24;
+  transform: scale(0.92);
+}
+.drag-ghost {
+  position: fixed;
+  pointer-events: none;
+  z-index: 100;
+  transform: translate(-50%, -55%) scale(1.08) rotate(-3deg);
+  filter: drop-shadow(0 18px 26px rgba(0, 0, 0, 0.62));
+  transition: opacity 0.1s, transform 0.1s;
+}
+.drag-ghost.snapped {
+  opacity: 0.42;
+  transform: translate(-50%, -55%) scale(0.92) rotate(0deg);
 }
 
 /* DOMINO TILES */

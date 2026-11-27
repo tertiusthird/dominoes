@@ -18,6 +18,8 @@ from domino.observation import observe
 from domino.pimc import NeuralPIMCPlayer
 from domino.team_policy import TeamAgent, load_team
 
+from .board2d import Board2D
+
 DEFAULT_MODEL_PATH = Path(os.environ.get("DOMINO_MODEL_PATH", "models/ppo_256_champion"))
 AI_LEVELS = ("ppo256", "ppo256_pimc", "tactical")
 GAME_MODES = ("duo_vs_ai", "solo_vs_ai")
@@ -81,7 +83,7 @@ class DominoRoom:
     slots: list[SeatSlot] = field(default_factory=list)
     game: Game | None = None
     started: bool = False
-    board_chain: list[dict[str, Any]] = field(default_factory=list)
+    board2d: Board2D = field(default_factory=Board2D)
     action_log: list[dict[str, Any]] = field(default_factory=list)
     last_hand_summary: dict[str, Any] | None = None
     just_ended_hand: bool = False
@@ -199,7 +201,7 @@ class DominoRoom:
         match_seed = int(self.rng.integers(1, 2**31 - 1)) if seed is None else int(seed)
         self.game = Game(seed=match_seed, target=6)
         self.started = True
-        self.board_chain = []
+        self.board2d.reset()
         self.action_log = []
         self.last_hand_summary = None
         self.just_ended_hand = False
@@ -264,7 +266,7 @@ class DominoRoom:
         logits = agent.single_logits(obs, self.ai_states, seat)
         return int(logits.argmax().item())
 
-    def apply_action(self, seat: int, action: int) -> dict[str, Any]:
+    def apply_action(self, seat: int, action: int, turn: str | None = None) -> dict[str, Any]:
         if not self.started or self.game is None:
             raise ValueError("A partida ainda não começou")
         if self.game.finished:
@@ -285,7 +287,7 @@ class DominoRoom:
         pre_hands = [sorted(h) for h in g.hands]
         pre_sleep = sorted(g.sleep)
 
-        # Atualiza a cadeia visual da mesa antes de chamar g.act (que pode iniciar nova mão).
+        # Atualiza a mesa 2D antes de chamar g.act (que pode iniciar nova mão).
         log_text = ""
         log_kind = "play"
         played_tile = -1
@@ -304,24 +306,13 @@ class DominoRoom:
         else:
             tile, side = divmod(action, 2)
             played_tile = tile
-            a, b = TILES[tile]
-            is_double = a == b
+            self.board2d.place_tile(tile, side, seat=seat, turn=turn)
             if old_heads is None:
-                entry = {"tile": tile, "left": a, "right": b, "double": is_double, "seat": seat}
-                self.board_chain = [entry]
                 log_text = f"abriu com {_tile_label(tile)}"
             elif side == 0:
-                head = old_heads[0]
-                exposed = b if a == head else a
-                entry = {"tile": tile, "left": exposed, "right": head, "double": is_double, "seat": seat}
-                self.board_chain.insert(0, entry)
-                log_text = f"jogou {_tile_label(tile)} na esquerda"
+                log_text = f"jogou {_tile_label(tile)} na ponta A ({old_heads[0]})"
             else:
-                head = old_heads[1]
-                exposed = b if a == head else a
-                entry = {"tile": tile, "left": head, "right": exposed, "double": is_double, "seat": seat}
-                self.board_chain.append(entry)
-                log_text = f"jogou {_tile_label(tile)} na direita"
+                log_text = f"jogou {_tile_label(tile)} na ponta B ({old_heads[1]})"
 
         self.action_log.append({"seat": seat, "player": who, "text": log_text, "kind": log_kind})
         if len(self.action_log) > 30:
@@ -342,7 +333,7 @@ class DominoRoom:
                 "remaining_hands": None,
                 "sleep": None,
             }
-            self.board_chain = []
+            self.board2d.reset()
             self.just_ended_hand = True
             self._reset_ai_memory()
             self._log_announcements()
@@ -364,14 +355,14 @@ class DominoRoom:
                 "pips": res.get("pips"),
                 "player_name": self.slots[res["player"]].name if res.get("player") is not None else None,
                 "scores": res.get("scores", g.scores.copy()),
-                "final_board": list(self.board_chain),
+                "final_board": self.board2d.snapshot(),
                 "remaining_hands": [
                     {"seat": s, "name": self.slots[s].name, "tiles": [list(TILES[t]) for t in rem_hands[s]]}
                     for s in range(4)
                 ],
                 "sleep": [list(TILES[t]) for t in pre_sleep],
             }
-            self.board_chain = []
+            self.board2d.reset()
             self.just_ended_hand = True
             self._reset_ai_memory()
             if g.finished:
@@ -415,6 +406,7 @@ class DominoRoom:
 
         my_hand = []
         legal_actions: list[int] = []
+        drop_slots: list[dict[str, Any]] = []
         if g is not None and viewer_seat is not None:
             my_hand = [
                 {"id": t, "a": TILES[t][0], "b": TILES[t][1], "double": TILES[t][0] == TILES[t][1]}
@@ -422,6 +414,9 @@ class DominoRoom:
             ]
             if not g.finished and g.actor == viewer_seat:
                 legal_actions = [int(a) for a in g.legal_actions()]
+                for a in legal_actions:
+                    if a < 56:
+                        drop_slots.extend(self.board2d.candidate_slots_for_action(a))
 
         return {
             "room_id": self.room_id,
@@ -433,6 +428,7 @@ class DominoRoom:
             "seats": seats_info,
             "my_hand": my_hand,
             "legal_actions": legal_actions,
+            "drop_slots": drop_slots,
             "phase": g.phase if g is not None else "lobby",
             "round_number": g.round_number if g is not None else 0,
             "scores": g.scores.copy() if g is not None else [0, 0],
@@ -440,7 +436,7 @@ class DominoRoom:
             "multiplier": g.multiplier if g is not None else 1,
             "heads": list(g.heads) if (g is not None and g.heads is not None) else None,
             "public_sleep": [list(TILES[t]) for t in sorted(g.public_sleep)] if g is not None else [],
-            "board_chain": list(self.board_chain),
+            "board_chain": self.board2d.snapshot(),
             "finished": bool(g.finished) if g is not None else False,
             "winner": g.winner if g is not None else None,
             "last_hand_summary": self.last_hand_summary,

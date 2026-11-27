@@ -91,3 +91,52 @@ def test_fastapi_http_and_websocket_duo_flow():
                     got_pong = True
                     break
             assert got_pong
+
+
+def test_board2d_turns_zero_overlaps_and_pip_alignment():
+    from domino.game import Game, TILES, tile_id
+    from web.board2d import Board2D
+
+    # Testa abertura, prolongamento reto e curvas para cima/baixo sem sobreposição.
+    b = Board2D()
+    t0 = b.place_tile(tile_id(6, 6), side=0, seat=0)
+    assert t0["orient"] == "V" and t0["x"] == 0 and t0["y"] == 0
+
+    t1 = b.place_tile(tile_id(6, 3), side=1, seat=1, turn="straight")
+    assert t1["orient"] == "H" and t1["p0"] == 6 and t1["p1"] == 3
+
+    # Curva para cima ("metade para cima") na ponta direita (3).
+    t2 = b.place_tile(tile_id(3, 5), side=1, seat=2, turn="up")
+    assert t2["orient"] == "V" and t2["p1"] == 3 and t2["p0"] == 5 and t2["y"] < t1["y"]
+
+    # Curva para baixo na ponta esquerda (6).
+    t3 = b.place_tile(tile_id(6, 1), side=0, seat=3, turn="straight")
+    t4 = b.place_tile(tile_id(1, 4), side=0, seat=0, turn="down")
+    assert t4["orient"] == "V" and t4["p0"] == 1 and t4["p1"] == 4 and t4["y"] > t3["y"]
+
+    # Verifica zero sobreposição estrita entre todas as pedras em 25 mãos reais completas.
+    for seed in range(25):
+        g = Game(seed=500 + seed)
+        b2 = Board2D()
+        start_round = g.round_number
+        while not g.finished and g.round_number == start_round:
+            act = g.legal_actions()[0]
+            if act < 56:
+                slots = b2.candidate_slots_for_action(act)
+                assert len(slots) >= 1
+                tid, sd = divmod(act, 2)
+                b2.place_tile(tid, sd, seat=g.actor, turn=slots[0]["turn"])
+                # Confirma sincronismo das pontas com g.heads após g.act!
+                g.act(act)
+                if not g.finished and g.round_number == start_round:
+                    assert b2.ends[0].pip == g.heads[0]
+                    assert b2.ends[1].pip == g.heads[1]
+            else:
+                g.act(act)
+        # Nenhuma dupla de pedras na mesa pode se sobrepor!
+        placed = b2.snapshot()
+        for i in range(len(placed)):
+            for j in range(i + 1, len(placed)):
+                a, c = placed[i]["bbox"], placed[j]["bbox"]
+                overlap = a[0] < c[2] and a[2] > c[0] and a[1] < c[3] and a[3] > c[1]
+                assert not overlap, f"Sobreposição na seed {seed}: {placed[i]} vs {placed[j]}"

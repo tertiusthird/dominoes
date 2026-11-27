@@ -1,4 +1,6 @@
 const PASS = 56, KEEP = 57, REDEAL = 58, CEDE = 59;
+const UNIT = 17; // 1 unidade da grade = 17px (meia-pedra = 34x34, pedra = 68x34 ou 34x68).
+const DRAG_THRESHOLD = 7;
 
 // Posições (0..8 numa grade 3x3) para cada valor 0..6 de dominó.
 const PIP_LAYOUTS = {
@@ -11,6 +13,14 @@ const PIP_LAYOUTS = {
   6: [0, 2, 3, 5, 6, 8],
 };
 
+const TURN_LABELS = {
+  straight: "Reto",
+  up: "Para cima ↑",
+  down: "Para baixo ↓",
+  left: "Esquerda ←",
+  right: "Direita →",
+};
+
 const appState = {
   roomId: null,
   token: null,
@@ -21,6 +31,8 @@ const appState = {
   dismissedSummaryRound: null,
   reconnectTimer: null,
   pingTimer: null,
+  cam: { midX: 0, midY: 0, scale: 1 },
+  drag: null, // { tileId, a, b, pointerId, startX, startY, active, sourceEl, activeSlot }
 };
 
 const $ = (id) => document.getElementById(id);
@@ -127,6 +139,7 @@ function enterRoom(roomId, token, seat, name, initialState) {
   appState.token = token;
   appState.seat = seat;
   appState.selectedTileId = null;
+  cancelDrag();
   saveSession(roomId, token, name);
   const newUrl = `?room=${encodeURIComponent(roomId)}`;
   window.history.replaceState({}, "", newUrl);
@@ -181,9 +194,16 @@ function sendWS(payload) {
   }
 }
 
-function playAction(actionId) {
+function playAction(actionId, turn = null) {
   appState.selectedTileId = null;
-  sendWS({ type: "action", action: actionId });
+  cancelDrag();
+  const payload = { type: "action", action: actionId };
+  if (turn) payload.turn = turn;
+  sendWS(payload);
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 function renderSeatCard(elId, seatInfo, isViewer) {
@@ -209,12 +229,252 @@ function renderSeatCard(elId, seatInfo, isViewer) {
   `;
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+// =========================================================================
+// MESA 2D LIVRE + ENCAIXES FANTASMAS + ARRASTAR/SOLTAR FLUTUANTE
+// =========================================================================
+function slotsForTile(tileId) {
+  const st = appState.gameState;
+  if (!st || !st.drop_slots || tileId === null || tileId === undefined) return [];
+  return st.drop_slots.filter((s) => s.tile === tileId);
 }
 
+function activeTileForSlots() {
+  if (appState.drag && appState.drag.active) return appState.drag.tileId;
+  return appState.selectedTileId;
+}
+
+function renderBoard2D() {
+  const st = appState.gameState;
+  const wrap = $("board-wrap");
+  const canvas = $("board-canvas");
+  const emptyHint = $("empty-board-hint");
+  if (!st || !wrap || !canvas) return;
+
+  canvas.innerHTML = "";
+  const tiles = st.board_chain || [];
+  const activeTile = activeTileForSlots();
+  const visibleSlots = slotsForTile(activeTile);
+
+  emptyHint.classList.toggle("hidden", !(st.started && tiles.length === 0 && visibleSlots.length === 0));
+
+  // Calcula bounding box de todas as pedras + slots visíveis para auto-enquadramento suave.
+  let minX = -6, maxX = 6, minY = -4, maxY = 4;
+  if (tiles.length > 0 || visibleSlots.length > 0) {
+    minX = Infinity; maxX = -Infinity; minY = Infinity; maxY = -Infinity;
+    const consider = (b) => {
+      if (b[0] < minX) minX = b[0];
+      if (b[1] < minY) minY = b[1];
+      if (b[2] > maxX) maxX = b[2];
+      if (b[3] > maxY) maxY = b[3];
+    };
+    for (const t of tiles) consider(t.bbox);
+    for (const s of visibleSlots) consider(s.bbox);
+    // Margem confortável de 2.5 unidades em cada borda.
+    minX -= 2.5; maxX += 2.5; minY -= 2.5; maxY += 2.5;
+  }
+
+  const availW = Math.max(220, wrap.clientWidth - 20);
+  const availH = Math.max(200, wrap.clientHeight - 20);
+  const contentW = Math.max(8, maxX - minX) * UNIT;
+  const contentH = Math.max(6, maxY - minY) * UNIT;
+  const scale = Math.min(1.08, Math.max(0.42, Math.min(availW / contentW, availH / contentH)));
+  const midX = (minX + maxX) / 2;
+  const midY = (minY + maxY) / 2;
+
+  appState.cam = { midX, midY, scale };
+  canvas.classList.toggle("dragging", Boolean(appState.drag && appState.drag.active));
+  canvas.style.transform = `translate(${-midX * UNIT * scale}px, ${-midY * UNIT * scale}px) scale(${scale})`;
+
+  // Renderiza pedras colocadas na mesa.
+  tiles.forEach((t, idx) => {
+    const isH = t.orient === "H";
+    const el = createDominoEl(t.p0, t.p1, `${isH ? "horizontal" : "vertical"} board-tile${idx === tiles.length - 1 ? " last-played" : ""}`);
+    const w = (isH ? 4 : 2) * UNIT;
+    const h = (isH ? 2 : 4) * UNIT;
+    el.style.width = `${w}px`;
+    el.style.height = `${h}px`;
+    el.style.left = `${t.bbox[0] * UNIT}px`;
+    el.style.top = `${t.bbox[1] * UNIT}px`;
+    canvas.appendChild(el);
+  });
+
+  // Renderiza encaixes fantasmas 2D (reto, para cima, para baixo, esquerda, direita).
+  const snappedSlot = appState.drag && appState.drag.active ? appState.drag.activeSlot : null;
+  for (const slot of visibleSlots) {
+    const isH = slot.orient === "H";
+    const w = (isH ? 4 : 2) * UNIT;
+    const h = (isH ? 2 : 4) * UNIT;
+    const slotEl = document.createElement("div");
+    const isSnapped = snappedSlot && snappedSlot.action === slot.action && snappedSlot.turn === slot.turn;
+    slotEl.className = `drop-slot${isSnapped ? " snap-active" : ""}`;
+    slotEl.dataset.action = String(slot.action);
+    slotEl.dataset.turn = slot.turn;
+    slotEl.style.width = `${w}px`;
+    slotEl.style.height = `${h}px`;
+    slotEl.style.left = `${slot.bbox[0] * UNIT}px`;
+    slotEl.style.top = `${slot.bbox[1] * UNIT}px`;
+
+    const preview = createDominoEl(slot.p0, slot.p1, `${isH ? "horizontal" : "vertical"} slot-preview`);
+    slotEl.appendChild(preview);
+
+    const badge = document.createElement("span");
+    badge.className = "slot-badge";
+    badge.textContent = tiles.length === 0 ? "Abrir aqui" : (TURN_LABELS[slot.turn] || slot.turn);
+    slotEl.appendChild(badge);
+
+    slotEl.onclick = (e) => {
+      e.stopPropagation();
+      playAction(slot.action, slot.turn);
+    };
+    canvas.appendChild(slotEl);
+  }
+}
+
+function screenToGrid(clientX, clientY) {
+  const wrap = $("board-wrap");
+  const rect = wrap.getBoundingClientRect();
+  const { midX, midY, scale } = appState.cam;
+  return {
+    gx: (clientX - (rect.left + rect.width / 2)) / (UNIT * scale) + midX,
+    gy: (clientY - (rect.top + rect.height / 2)) / (UNIT * scale) + midY,
+    insideBoard: clientX >= rect.left - 35 && clientX <= rect.right + 35 && clientY >= rect.top - 35 && clientY <= rect.bottom + 35,
+  };
+}
+
+function findNearestSlot(tileId, clientX, clientY) {
+  const slots = slotsForTile(tileId);
+  if (!slots.length) return null;
+  const { gx, gy, insideBoard } = screenToGrid(clientX, clientY);
+  if (!insideBoard) return null;
+  const isEmpty = !appState.gameState || !(appState.gameState.board_chain || []).length;
+  const maxDist = isEmpty ? 12.0 : 5.2;
+  let best = null;
+  let bestDist = maxDist;
+  for (const s of slots) {
+    const d = Math.hypot(gx - s.x, gy - s.y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = s;
+    }
+  }
+  return best;
+}
+
+function positionGhost(clientX, clientY, snapped) {
+  const ghost = $("drag-ghost");
+  ghost.style.left = `${clientX}px`;
+  ghost.style.top = `${clientY}px`;
+  ghost.classList.toggle("snapped", Boolean(snapped));
+}
+
+function cancelDrag() {
+  if (appState.drag && appState.drag.sourceEl) {
+    appState.drag.sourceEl.classList.remove("dragging-source");
+  }
+  appState.drag = null;
+  const ghost = $("drag-ghost");
+  if (ghost) {
+    ghost.classList.add("hidden");
+    ghost.innerHTML = "";
+  }
+}
+
+function updateSlotHighlightDOM(snappedSlot) {
+  const canvas = $("board-canvas");
+  if (!canvas) return;
+  for (const el of canvas.querySelectorAll(".drop-slot")) {
+    const match = Boolean(
+      snappedSlot &&
+      Number(el.dataset.action) === snappedSlot.action &&
+      el.dataset.turn === snappedSlot.turn
+    );
+    el.classList.toggle("snap-active", match);
+  }
+}
+
+function handleTilePointerDown(e, tile, el) {
+  if (e.button !== undefined && e.button !== 0) return;
+  e.preventDefault();
+  el.setPointerCapture(e.pointerId);
+  appState.drag = {
+    tileId: tile.id,
+    a: tile.a,
+    b: tile.b,
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    active: false,
+    sourceEl: el,
+    activeSlot: null,
+  };
+}
+
+function handleTilePointerMove(e) {
+  const d = appState.drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  const moved = Math.hypot(e.clientX - d.startX, e.clientY - d.startY);
+  if (!d.active && moved >= DRAG_THRESHOLD) {
+    d.active = true;
+    d.sourceEl.classList.add("dragging-source");
+    const ghost = $("drag-ghost");
+    ghost.innerHTML = "";
+    ghost.appendChild(createDominoEl(d.a, d.b, "hand-tile playable"));
+    ghost.classList.remove("hidden");
+    // Desenha os encaixes 2D para esta pedra na mesa.
+    renderBoard2D();
+  }
+  if (d.active) {
+    const nearest = findNearestSlot(d.tileId, e.clientX, e.clientY);
+    d.activeSlot = nearest;
+    positionGhost(e.clientX, e.clientY, nearest);
+    updateSlotHighlightDOM(nearest);
+  }
+}
+
+function handleTilePointerUp(e) {
+  const d = appState.drag;
+  if (!d || e.pointerId !== d.pointerId) return;
+  const wasActive = d.active;
+  const snapped = d.activeSlot;
+  const tileId = d.tileId;
+  cancelDrag();
+
+  if (wasActive) {
+    if (snapped) {
+      playAction(snapped.action, snapped.turn);
+    } else {
+      // Soltou fora de um encaixe: cancela suavemente e redesenha a mesa.
+      renderBoard2D();
+    }
+    return;
+  }
+
+  // Clique rápido (sem arrastar):
+  const slots = slotsForTile(tileId);
+  const uniqueActions = [...new Set(slots.map((s) => s.action))];
+  if (uniqueActions.length === 1) {
+    // Só 1 ponta encaixa: clique simples joga instantaneamente (use arrastar para escolher cima/baixo!).
+    const def = slots.find((s) => s.default) || slots[0];
+    playAction(def.action, def.turn);
+  } else if (uniqueActions.length > 1) {
+    // Encaixa nas 2 pontas: ilumina todos os encaixes 2D na mesa para clicar ou arrastar!
+    appState.selectedTileId = (appState.selectedTileId === tileId) ? null : tileId;
+    renderHandAndActions(appState.gameState);
+    renderBoard2D();
+  }
+}
+
+// =========================================================================
+// RENDERIZAÇÃO GERAL DO ESTADO
+// =========================================================================
 function renderState(st) {
   appState.gameState = st;
+  // Se não é mais minha vez, limpa seleção/drag.
+  if (!st.legal_actions || st.legal_actions.length === 0) {
+    appState.selectedTileId = null;
+    cancelDrag();
+  }
+
   $("hdr-room-code").textContent = st.room_id;
   $("score-0").textContent = st.scores[0];
   $("score-1").textContent = st.scores[1];
@@ -229,13 +489,11 @@ function renderState(st) {
     $("mult-badge").classList.add("hidden");
   }
 
-  // Render 4 assentos relativos.
   for (const seatInfo of st.seats) {
     const id = `seat-${seatInfo.position}-card`;
     renderSeatCard(id, seatInfo, seatInfo.position === "bottom" && st.viewer_seat !== null);
   }
 
-  // Waiting overlay.
   if (!st.started) {
     $("waiting-box").classList.remove("hidden");
     $("wait-code").textContent = st.room_id;
@@ -245,7 +503,6 @@ function renderState(st) {
     $("waiting-box").classList.add("hidden");
   }
 
-  // Match over overlay.
   if (st.finished) {
     $("match-over-box").classList.remove("hidden");
     const won = st.winner === 0;
@@ -255,7 +512,6 @@ function renderState(st) {
     $("match-over-box").classList.add("hidden");
   }
 
-  // Phase banner.
   const turnSeat = st.seats.find((s) => s.is_turn);
   const isMyTurn = st.viewer_seat !== null && st.legal_actions.length > 0;
   const banner = $("phase-banner");
@@ -266,35 +522,19 @@ function renderState(st) {
     banner.textContent = "Partida encerrada";
   } else if (isMyTurn) {
     if (st.phase === "five") banner.textContent = "Você tem 5 carros! Escolha manter ou redistribuir.";
-    else if (st.phase === "forced") banner.textContent = "Sua vez: abra com o maior carro obrigatório.";
-    else if (st.phase === "open") banner.textContent = "Sua vez de abrir a mão (ou ceder ao parceiro).";
+    else if (st.phase === "forced") banner.textContent = "Sua vez: arraste ou clique no maior carro para abrir.";
+    else if (st.phase === "open") banner.textContent = "Sua vez de abrir (ou ceder ao parceiro).";
     else if (st.legal_actions.includes(PASS)) banner.textContent = "Sem encaixe — passe a vez (toque).";
-    else banner.textContent = "Sua vez! Clique em uma pedra destacada.";
+    else banner.textContent = "Sua vez! Segure e arraste a pedra até a ponta desejada (ou clique).";
   } else if (turnSeat) {
     banner.textContent = `Vez de ${turnSeat.name}...`;
   }
 
-  // Public sleep (carros no dorme anunciados).
   if (st.public_sleep && st.public_sleep.length > 0) {
     $("public-sleep-badge").textContent = `Dorme anunciado: ${st.public_sleep.map((p) => `${p[0]}-${p[1]}`).join(", ")}`;
     $("public-sleep-badge").classList.remove("hidden");
   } else {
     $("public-sleep-badge").classList.add("hidden");
-  }
-
-  // Board chain.
-  const chainEl = $("board-chain");
-  chainEl.innerHTML = "";
-  if (!st.board_chain || st.board_chain.length === 0) {
-    const hint = document.createElement("span");
-    hint.className = "empty-board-hint";
-    hint.textContent = st.started ? "Mesa vazia — aguardando saída" : "";
-    chainEl.appendChild(hint);
-  } else {
-    for (const item of st.board_chain) {
-      const variant = item.double ? "vertical" : "horizontal";
-      chainEl.appendChild(createDominoEl(item.left, item.right, variant));
-    }
   }
 
   // Hand summary (fim da mão anterior).
@@ -325,10 +565,9 @@ function renderState(st) {
     $("hand-summary").classList.add("hidden");
   }
 
-  // Render my hand & legal buttons.
   renderHandAndActions(st);
+  renderBoard2D();
 
-  // Action log.
   const logEl = $("action-log");
   logEl.innerHTML = "";
   for (const item of (st.action_log || []).slice().reverse()) {
@@ -346,22 +585,6 @@ function renderHandAndActions(st) {
   handEl.innerHTML = "";
   barEl.innerHTML = "";
 
-  // Drop buttons esquerda/direita (visíveis se uma pedra com 2 encaixes estiver selecionada).
-  const sel = appState.selectedTileId;
-  const bothSidesSelected = sel !== null && legal.has(2 * sel) && legal.has(2 * sel + 1);
-  if (bothSidesSelected && st.heads) {
-    $("head-left-val").textContent = st.heads[0];
-    $("head-right-val").textContent = st.heads[1];
-    $("drop-left").classList.remove("hidden");
-    $("drop-right").classList.remove("hidden");
-    $("drop-left").onclick = () => playAction(2 * sel);
-    $("drop-right").onclick = () => playAction(2 * sel + 1);
-  } else {
-    $("drop-left").classList.add("hidden");
-    $("drop-right").classList.add("hidden");
-  }
-
-  // Botões especiais de fase.
   if (legal.has(PASS)) {
     const b = document.createElement("button");
     b.className = "btn btn-primary";
@@ -388,17 +611,13 @@ function renderHandAndActions(st) {
     barEl.appendChild(bKeep);
     barEl.appendChild(bRedeal);
   }
-  if (bothSidesSelected && st.heads) {
-    const bL = document.createElement("button");
-    bL.className = "btn btn-primary btn-sm";
-    bL.textContent = `← Jogar na Esquerda (${st.heads[0]})`;
-    bL.onclick = () => playAction(2 * sel);
-    const bR = document.createElement("button");
-    bR.className = "btn btn-primary btn-sm";
-    bR.textContent = `Jogar na Direita (${st.heads[1]}) →`;
-    bR.onclick = () => playAction(2 * sel + 1);
-    barEl.appendChild(bL);
-    barEl.appendChild(bR);
+
+  const sel = appState.selectedTileId;
+  if (sel !== null && slotsForTile(sel).length > 0) {
+    const hint = document.createElement("span");
+    hint.className = "phase-banner your-turn";
+    hint.textContent = "Clique em um encaixe destacado na mesa (ou arraste a pedra)";
+    barEl.appendChild(hint);
   }
 
   if (st.viewer_seat === null) {
@@ -410,23 +629,22 @@ function renderHandAndActions(st) {
     const canLeft = legal.has(2 * tile.id);
     const canRight = legal.has(2 * tile.id + 1);
     const canPlay = canLeft || canRight;
-    const isSelected = appState.selectedTileId === tile.id && canLeft && canRight;
+    const isSelected = appState.selectedTileId === tile.id && canPlay;
     const el = createDominoEl(tile.a, tile.b, `hand-tile ${canPlay ? "playable" : "disabled"} ${isSelected ? "selected" : ""}`);
     if (canPlay) {
-      el.onclick = () => {
-        if (canLeft && canRight) {
-          appState.selectedTileId = (appState.selectedTileId === tile.id) ? null : tile.id;
-          renderHandAndActions(appState.gameState);
-        } else {
-          playAction(canLeft ? 2 * tile.id : 2 * tile.id + 1);
-        }
-      };
+      el.addEventListener("pointerdown", (e) => handleTilePointerDown(e, tile, el));
+      el.addEventListener("pointermove", handleTilePointerMove);
+      el.addEventListener("pointerup", handleTilePointerUp);
+      el.addEventListener("pointercancel", () => { cancelDrag(); renderBoard2D(); });
     }
     handEl.appendChild(el);
   }
 }
 
-// Event listeners
+window.addEventListener("resize", () => {
+  if (appState.gameState) renderBoard2D();
+});
+
 window.addEventListener("DOMContentLoaded", () => {
   const savedName = localStorage.getItem("domino_name");
   if (savedName) $("player-name").value = savedName;

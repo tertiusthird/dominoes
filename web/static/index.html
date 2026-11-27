@@ -141,11 +141,10 @@
             <span id="public-sleep-badge" class="sleep-badge hidden"></span>
           </div>
 
-          <!-- Domino Chain -->
+          <!-- Domino 2D Board -->
           <div id="board-wrap" class="board-wrap">
-            <button id="drop-left" class="drop-btn hidden">← Esquerda (<span id="head-left-val"></span>)</button>
-            <div id="board-chain" class="board-chain"></div>
-            <button id="drop-right" class="drop-btn hidden">Direita (<span id="head-right-val"></span>) →</button>
+            <div id="board-canvas" class="board-canvas"></div>
+            <div id="empty-board-hint" class="empty-board-hint hidden">Mesa vazia — arraste ou clique em uma pedra para abrir</div>
           </div>
 
           <!-- End of Hand Summary Toast -->
@@ -206,6 +205,7 @@
     </div>
   </div>
 
+  <div id="drag-ghost" class="drag-ghost hidden"></div>
   <div id="toast" class="toast hidden"></div>
   <script src="/static/app.js"></script>
 </body>
