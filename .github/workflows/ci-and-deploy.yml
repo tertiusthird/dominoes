@@ -1,0 +1,66 @@
+name: CI & Deploy (Hugging Face Spaces)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install CPU dependencies & pytest
+        run: |
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -r requirements-web.txt pytest httpx
+
+      - name: Run unit & web tests
+        run: |
+          python -m pytest -q tests/test_game.py tests/test_web.py
+
+  deploy-hf-space:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Push to Hugging Face Space (Docker)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE }}
+        run: |
+          if [ -z "$HF_TOKEN" ] || [ -z "$HF_SPACE" ]; then
+            echo "HF_TOKEN ou HF_SPACE não configurado — pulando deploy automático."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          cat <<'EOF' > README.md
+          ---
+          title: Dominó Pernambucano 2v2 — IA PPO-256
+          emoji: 🁣
+          colorFrom: green
+          colorTo: yellow
+          sdk: docker
+          app_port: 7860
+          pinned: false
+          ---
+
+          # Dominó Pernambucano 2v2 vs IA (PPO-256)
+          Jogue em dupla online contra a IA treinada com PPO + Destilação NeuralPIMC.
+          EOF
+          git add README.md
+          git commit -m "chore: configure Hugging Face Space metadata" || true
+          git push --force "https://user:${HF_TOKEN}@huggingface.co/spaces/${HF_SPACE}" HEAD:main

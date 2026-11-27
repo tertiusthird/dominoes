@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dominó Pernambucano 2v2 — IA PPO-256</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <!-- LOBBY -->
+  <div id="lobby-screen" class="lobby-screen">
+    <div class="lobby-card">
+      <div class="brand">
+        <span class="brand-icon">🁣</span>
+        <div>
+          <h1>Dominó Pernambucano 2v2</h1>
+          <p class="subtitle">Valide sua dupla contra nossa IA <strong>PPO-256</strong></p>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="player-name">Seu nome</label>
+        <input id="player-name" type="text" maxlength="24" placeholder="Ex.: Tertius" autocomplete="name" />
+      </div>
+
+      <div id="join-banner" class="join-banner hidden">
+        <span>Convite para a sala <strong id="invite-code-label"></strong></span>
+        <button id="btn-join-invite" class="btn btn-primary btn-lg">Entrar como Parceiro</button>
+        <button id="btn-cancel-invite" class="btn btn-ghost btn-sm">Ou criar outra sala</button>
+      </div>
+
+      <div id="lobby-tabs">
+        <div class="lobby-section">
+          <h2>Criar nova mesa</h2>
+          <div class="form-row">
+            <div class="form-group">
+              <label for="game-mode">Modo</label>
+              <select id="game-mode">
+                <option value="duo_vs_ai" selected>Você + Amigo vs 2 IAs</option>
+                <option value="solo_vs_ai">Solo + IA Parceira vs 2 IAs</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="ai-level">Força da IA</label>
+              <select id="ai-level">
+                <option value="ppo256" selected>PPO-256 (Rápida)</option>
+                <option value="ppo256_pimc">PPO-256 + PIMC (Mestre)</option>
+                <option value="tactical">Heurística Tactical</option>
+              </select>
+            </div>
+          </div>
+          <button id="btn-create" class="btn btn-primary btn-lg full-width">Criar Sala</button>
+        </div>
+
+        <div class="divider"><span>ou entrar em sala existente</span></div>
+
+        <div class="lobby-section join-row">
+          <input id="room-code-input" type="text" maxlength="8" placeholder="Código da sala (ex: K7M2P)" />
+          <button id="btn-join" class="btn btn-secondary">Entrar</button>
+        </div>
+      </div>
+
+      <p id="lobby-error" class="error-text hidden"></p>
+
+      <div class="lobby-footer">
+        <span>Regras oficiais: 6 pedras, 4 no dorme, meta 6 pontos, carro (+2), lá-e-lô (+3), cruzada (+4).</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- GAME SCREEN -->
+  <div id="game-screen" class="game-screen hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="room-pill">Sala <strong id="hdr-room-code">-----</strong></span>
+        <button id="btn-copy-link" class="btn btn-ghost btn-sm" title="Copiar link de convite">📋 Copiar link</button>
+        <span id="conn-dot" class="conn-dot online" title="Conectado"></span>
+      </div>
+
+      <div class="scoreboard">
+        <div class="score-team team-human">
+          <span class="score-label">Humanos</span>
+          <span id="score-0" class="score-val">0</span>
+        </div>
+        <div class="score-mid">
+          <span id="round-label">Mão 1</span>
+          <span id="mult-badge" class="mult-badge hidden">×2</span>
+        </div>
+        <div class="score-team team-ai">
+          <span id="score-1" class="score-val">0</span>
+          <span class="score-label">IA</span>
+        </div>
+      </div>
+
+      <div class="topbar-right">
+        <span id="session-pill" class="session-pill" title="Partidas vencidas nesta sessão">Sessão 0–0</span>
+        <select id="ingame-ai-level" class="mini-select" title="Nível da IA">
+          <option value="ppo256">PPO-256</option>
+          <option value="ppo256_pimc">PPO-256 Mestre</option>
+          <option value="tactical">Tactical</option>
+        </select>
+        <button id="btn-rules" class="btn btn-ghost btn-sm">Regras</button>
+        <button id="btn-leave" class="btn btn-ghost btn-sm">Sair</button>
+      </div>
+    </header>
+
+    <main class="table-layout">
+      <!-- TOP SEAT (PARCEIRO) -->
+      <div class="seat-area seat-top">
+        <div id="seat-top-card" class="player-card"></div>
+      </div>
+
+      <!-- MIDDLE ROW: LEFT SEAT + FELT BOARD + RIGHT SEAT -->
+      <div class="middle-row">
+        <div class="seat-area seat-left">
+          <div id="seat-left-card" class="player-card"></div>
+        </div>
+
+        <section class="felt-table">
+          <!-- Waiting for friend overlay -->
+          <div id="waiting-box" class="center-overlay hidden">
+            <h3>Aguardando seu amigo entrar...</h3>
+            <p>Envie este link ou o código <strong id="wait-code"></strong>:</p>
+            <div class="invite-box">
+              <input id="invite-url-input" type="text" readonly />
+              <button id="btn-copy-invite2" class="btn btn-primary btn-sm">Copiar</button>
+            </div>
+            <button id="btn-start-with-bot" class="btn btn-ghost btn-sm">Não quer esperar? Iniciar com IA Parceira</button>
+          </div>
+
+          <!-- Match Finished Overlay -->
+          <div id="match-over-box" class="center-overlay hidden">
+            <h2 id="match-over-title">Fim de Partida!</h2>
+            <p id="match-over-sub"></p>
+            <button id="btn-new-match" class="btn btn-primary btn-lg">Jogar Nova Partida</button>
+          </div>
+
+          <!-- Heads indicator + public sleep -->
+          <div class="board-status">
+            <span id="phase-banner" class="phase-banner"></span>
+            <span id="public-sleep-badge" class="sleep-badge hidden"></span>
+          </div>
+
+          <!-- Domino Chain -->
+          <div id="board-wrap" class="board-wrap">
+            <button id="drop-left" class="drop-btn hidden">← Esquerda (<span id="head-left-val"></span>)</button>
+            <div id="board-chain" class="board-chain"></div>
+            <button id="drop-right" class="drop-btn hidden">Direita (<span id="head-right-val"></span>) →</button>
+          </div>
+
+          <!-- End of Hand Summary Toast -->
+          <div id="hand-summary" class="hand-summary hidden">
+            <div class="hand-summary-head">
+              <strong id="hs-title"></strong>
+              <button id="btn-close-hs" class="btn-icon-close" title="Fechar">✕</button>
+            </div>
+            <p id="hs-detail"></p>
+            <div id="hs-hands" class="hs-hands"></div>
+          </div>
+        </section>
+
+        <div class="seat-area seat-right">
+          <div id="seat-right-card" class="player-card"></div>
+        </div>
+      </div>
+
+      <!-- BOTTOM CONTROLS + MY HAND -->
+      <div class="bottom-area">
+        <div id="action-bar" class="action-bar"></div>
+        <div class="my-zone">
+          <div id="seat-bottom-card" class="player-card player-self"></div>
+          <div id="my-hand" class="my-hand"></div>
+        </div>
+      </div>
+
+      <!-- COMPACT LOG -->
+      <aside class="log-strip">
+        <span class="log-title">Histórico:</span>
+        <div id="action-log" class="log-items"></div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- RULES MODAL -->
+  <div id="rules-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2>Regras — Dominó Pernambucano (2v2)</h2>
+        <button id="btn-close-rules" class="btn-icon-close">✕</button>
+      </div>
+      <ul class="rules-list">
+        <li><strong>Distribuição:</strong> 28 pedras, 6 para cada jogador e 4 no <em>dorme</em> (sem compras).</li>
+        <li><strong>Abertura:</strong> Na 1ª mão (ou após empate), sai quem tem o maior carro (6-6, 5-5...). Nas mãos seguintes, abre um jogador da dupla que venceu a mão anterior (podendo ceder a saída ao parceiro até 2 vezes).</li>
+        <li><strong>5 ou 6 carros:</strong> Com 6 carros na mão, a dupla ganha +1 ponto automático. Com 5 carros, o jogador pode escolher manter ou pedir nova distribuição.</li>
+        <li><strong>Pontuação da batida (meta: 6 pontos):</strong>
+          <ul>
+            <li>Batida simples: <strong>+1 pt</strong></li>
+            <li>Batida de carro (dupla): <strong>+2 pts</strong></li>
+            <li>Lá-e-lô (pedra simples que encaixa nas duas pontas diferentes): <strong>+3 pts</strong></li>
+            <li>Cruzada (carro que encaixa nas duas pontas iguais): <strong>+4 pts</strong></li>
+          </ul>
+        </li>
+        <li><strong>Fechamento (4 passes seguidos):</strong> Vence a dupla do jogador com menor soma de pontos na mão (<strong>+1 pt</strong>). Se houver empate entre as duplas, ninguém pontua e a próxima mão vale o <strong>dobro (×2)</strong>.</li>
+        <li><strong>Privacidade da IA:</strong> A IA consome apenas informação pública (própria mão, mesa e passes), nunca vê sua mão nem o dorme.</li>
+      </ul>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/static/app.js"></script>
+</body>
+</html>

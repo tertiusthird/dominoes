@@ -1,0 +1,1 @@
+"""Dominó pernambucano em duplas."""
